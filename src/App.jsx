@@ -1,10 +1,14 @@
 // src/App.jsx
 import { useEffect, useState } from "react";
 
+// PAGES
 import IuranManager from "./iuranManager.jsx";
 import PengeluaranManager from "./PengeluaranManager.jsx";
 import NeracaSaldo from "./NeracaSaldo.jsx";
+import DataWarga from "./DataWarga.jsx";
+import RekapIuran from "./RekapIuran.jsx";
 
+// FIREBASE AUTH
 import { auth } from "./firebase";
 import {
   signInWithEmailAndPassword,
@@ -17,37 +21,24 @@ import logo from "./assets/Logo Duta Pakis.png";
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [userRole, setUserRole] = useState("pemirsa"); // default
+  const [userRole, setUserRole] = useState("pemirsa");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
   const [tab, setTab] = useState("iuran");
 
-  // =====================================================
-  // CEK LOGIN
-  // =====================================================
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
-
-      if (u) {
-        // ❗ SET ROLE OTOMATIS MENJADI ADMIN
-        setUserRole("admin");
-      } else {
-        setUserRole("pemirsa");
-      }
+      setUserRole(u ? "admin" : "pemirsa");
     });
-
     return () => unsub();
   }, []);
 
-  // LOGIN
   const login = async () => {
     try {
       await signInWithEmailAndPassword(auth, email, password);
-
-      // langsung set admin setelah login
       setUserRole("admin");
-
       setEmail("");
       setPassword("");
     } catch (e) {
@@ -55,7 +46,6 @@ export default function App() {
     }
   };
 
-  // LOGOUT
   const logout = async () => {
     await signOut(auth);
     setUserRole("pemirsa");
@@ -73,11 +63,9 @@ export default function App() {
           borderBottom: "1px solid #333",
         }}
       >
-        {/* LOGO + TITLE */}
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <img src={logo} alt="Logo" style={{ height: 55, borderRadius: 6 }} />
-
-          <h1 style={{ margin: 0, fontWeight: 900, lineHeight: "1.2" }}>
+          <h1 style={{ margin: 0, fontWeight: 900 }}>
             Duta Pakis Residence Tahap 5
             <br />
             (Fasum Air)
@@ -114,27 +102,26 @@ export default function App() {
         </div>
       </header>
 
-      {/* TAB MENU */}
-      <nav style={{ marginTop: 18 }}>
-        <button
-          className={tab === "iuran" ? "active" : ""}
-          onClick={() => setTab("iuran")}
-        >
+      {/* MENU */}
+      <nav style={{ marginTop: 18, display: "flex", gap: 10 }}>
+        <button className={tab === "iuran" ? "active" : ""} onClick={() => setTab("iuran")}>
           Pemasukan
         </button>
 
-        <button
-          className={tab === "pengeluaran" ? "active" : ""}
-          onClick={() => setTab("pengeluaran")}
-        >
+        <button className={tab === "pengeluaran" ? "active" : ""} onClick={() => setTab("pengeluaran")}>
           Pengeluaran
         </button>
 
-        <button
-          className={tab === "neraca" ? "active" : ""}
-          onClick={() => setTab("neraca")}
-        >
+        <button className={tab === "neraca" ? "active" : ""} onClick={() => setTab("neraca")}>
           Neraca Saldo
+        </button>
+
+        <button className={tab === "datawarga" ? "active" : ""} onClick={() => setTab("datawarga")}>
+          Data Warga
+        </button>
+
+        <button className={tab === "rekap" ? "active" : ""} onClick={() => setTab("rekap")}>
+          Rekap Iuran
         </button>
       </nav>
 
@@ -143,6 +130,8 @@ export default function App() {
         {tab === "iuran" && <IuranManager role={userRole} />}
         {tab === "pengeluaran" && <PengeluaranManager role={userRole} />}
         {tab === "neraca" && <NeracaSaldo userRole={userRole} />}
+        {tab === "datawarga" && <DataWarga role={userRole} />}
+        {tab === "rekap" && <RekapIuran />}
       </main>
     </div>
   );

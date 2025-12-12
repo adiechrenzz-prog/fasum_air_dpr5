@@ -7,45 +7,31 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip
-} from "recharts";
-
 export default function IuranManager({ role }) {
-  const isAdmin = role === "admin" || role === "bendahara";
-  const currentUserId = auth.currentUser?.uid || null;
+  const isAdmin = role === "admin";
 
   // FORM STATES
   const [nama, setNama] = useState("");
   const [blok, setBlok] = useState("");
   const [nomorRumah, setNomorRumah] = useState("");
+  const [gang, setGang] = useState("");
   const [jumlah, setJumlah] = useState("");
   const [tanggal, setTanggal] = useState("");
 
   const [dataIuran, setDataIuran] = useState([]);
   const [editingId, setEditingId] = useState(null);
 
-  // FILTER STATES
-  const [filterMonth, setFilterMonth] = useState("");
-  const [filterFrom, setFilterFrom] = useState("");
-  const [filterTo, setFilterTo] = useState("");
-
-  // =====================================================
-  // LOAD DATA
-  // =====================================================
+  // ============================
+  // LOAD DATA IURAN
+  // ============================
   useEffect(() => {
-    const iuranRef = ref(database, "iuran/");
-    return onValue(iuranRef, snapshot => {
-      const val = snapshot.val() || {};
+    const dbRef = ref(database, "iuran/");
+    return onValue(dbRef, (snap) => {
+      const val = snap.val() || {};
       const arr = Object.entries(val).map(([id, v]) => ({
         id,
         ...v,
-        jumlah: Number(v.jumlah)
+        jumlah: Number(v.jumlah),
       }));
 
       arr.sort((a, b) => b.createdAt - a.createdAt);
@@ -53,10 +39,47 @@ export default function IuranManager({ role }) {
     });
   }, []);
 
-  // =====================================================
+  // ============================
+  // LOAD DATA WARGA
+  // ============================
+  const [wargaList, setWargaList] = useState([]);
+
+  useEffect(() => {
+    const wargaRef = ref(database, "warga");
+    return onValue(wargaRef, (snap) => {
+      const val = snap.val() || {};
+      const arr = Object.keys(val).map((id) => ({ id, ...val[id] }));
+      setWargaList(arr);
+    });
+  }, []);
+
+  // ============================
+  // AUTO-FILL NAMA → BLOK / NOMOR RUMAH / GANG
+  // ============================
+  const handleNamaChange = (value) => {
+    setNama(value);
+
+    const warga = wargaList.find(
+      (w) => w.nama.toLowerCase() === value.toLowerCase()
+    );
+
+    if (warga) {
+      setBlok(warga.blok);
+      setNomorRumah(warga.no_rumah);
+      setGang(warga.gang || "");
+    } else {
+      setBlok("");
+      setNomorRumah("");
+      setGang("");
+    }
+  };
+
+  // ============================
   // SIMPAN / UPDATE
-  // =====================================================
-  const simpanIuran = async () => {
+  // ============================
+  const simpanIuran = () => {
+    if (!isAdmin) return alert("Hanya admin dapat mengisi data!");
+
     if (!nama || !blok || !nomorRumah || !jumlah || !tanggal) {
       alert("Isi semua data!");
       return;
@@ -66,217 +89,187 @@ export default function IuranManager({ role }) {
       nama,
       blok,
       nomorRumah,
+      gang,
       jumlah: Number(jumlah),
       tanggal,
       createdAt: Date.now(),
-      userId: currentUserId
     };
 
     if (editingId) {
-      await update(ref(database, `iuran/${editingId}`), payload);
+      update(ref(database, `iuran/${editingId}`), payload);
       setEditingId(null);
     } else {
-      await push(ref(database, "iuran/"), payload);
+      push(ref(database, "iuran/"), payload);
     }
 
     setNama("");
     setBlok("");
     setNomorRumah("");
+    setGang("");
     setJumlah("");
     setTanggal("");
   };
 
-  // =====================================================
-  // EDIT DATA
-  // =====================================================
-  const startEdit = row => {
+  // ============================
+  // EDIT
+  // ============================
+  const startEdit = (row) => {
+    if (!isAdmin) return alert("Akses terbatas!");
+
     setEditingId(row.id);
     setNama(row.nama);
     setBlok(row.blok);
     setNomorRumah(row.nomorRumah);
+    setGang(row.gang || "");
     setJumlah(row.jumlah);
     setTanggal(row.tanggal);
   };
 
-  // =====================================================
-  // HAPUS DATA
-  // =====================================================
-  const hapus = async id => {
-    const row = dataIuran.find(r => r.id === id);
-
-    const canModify =
-      isAdmin && auth.currentUser && row?.userId === currentUserId;
-
-    if (!canModify) {
-      alert("Tidak memiliki izin menghapus.");
-      return;
-    }
-
+  // ============================
+  // HAPUS
+  // ============================
+  const hapus = (id) => {
+    if (!isAdmin) return alert("Akses terbatas!");
     if (!confirm("Hapus data ini?")) return;
 
-    await remove(ref(database, `iuran/${id}`));
+    remove(ref(database, `iuran/${id}`));
   };
 
-  // =====================================================
-  // FILTER
-  // =====================================================
-  const filtered = useMemo(() => {
-    let arr = [...dataIuran];
+  // ============================
+  // FILTER & TOTAL (otomatis)
+  // ============================
+  const total = dataIuran.reduce((sum, r) => sum + r.jumlah, 0);
 
-    if (filterMonth) arr = arr.filter(r => r.tanggal.startsWith(filterMonth));
-    if (filterFrom) arr = arr.filter(r => r.tanggal >= filterFrom);
-    if (filterTo) arr = arr.filter(r => r.tanggal <= filterTo);
-
-    return arr;
-  }, [dataIuran, filterMonth, filterFrom, filterTo]);
-
-  const total = filtered.reduce((sum, r) => sum + r.jumlah, 0);
-
-  // =====================================================
+  // ============================
   // EXPORT EXCEL
-  // =====================================================
+  // ============================
   const exportExcel = () => {
-    const ws = XLSX.utils.json_to_sheet(filtered);
+    const ws = XLSX.utils.json_to_sheet(dataIuran);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Iuran");
     XLSX.writeFile(wb, "iuran.xlsx");
   };
 
-  // =====================================================
-  // EXPORT PDF (judul diperbaiki)
-  // =====================================================
+  // ============================
+  // EXPORT PDF
+  // ============================
   const exportPDF = () => {
     const doc = new jsPDF();
-    doc.text("Laporan Iuran", 14, 16);
+    doc.text("Laporan Iuran Warga", 14, 16);
 
     autoTable(doc, {
-      startY: 28, // *** FIX AGAR TIDAK MENUTUP JUDUL ***
-      head: [["Nama", "Blok", "No Rumah", "Jumlah (Rp)", "Tanggal"]],
-      body: filtered.map(r => [
+      startY: 22,
+      head: [["Nama", "Blok", "No Rumah", "Gang", "Jumlah", "Tanggal"]],
+      body: dataIuran.map((r) => [
         r.nama,
         r.blok,
         r.nomorRumah,
+        r.gang,
         r.jumlah.toLocaleString(),
-        r.tanggal
-      ])
+        r.tanggal,
+      ]),
     });
 
     doc.save("iuran.pdf");
   };
 
-  // =====================================================
-  // CHART DATA
-  // =====================================================
-  const chartData = useMemo(() => {
-    const map = {};
-    dataIuran.forEach(r => {
-      const m = r.tanggal.substring(0, 7);
-      map[m] = (map[m] || 0) + r.jumlah;
-    });
-
-    return Object.entries(map).map(([m, sum]) => ({ month: m, sum }));
-  }, [dataIuran]);
-
-  // =====================================================
-  // UI
-  // =====================================================
   return (
     <div>
       <h2>Formulir Input Iuran</h2>
 
-      {/* FORM GRID */}
+      {/* ==============================
+          FORM STICKY (TIDAK BERGERAK)
+      =============================== */}
       <div
         style={{
-          maxWidth: 650,
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          gap: 15,
-          marginBottom: 20
+          position: "sticky",
+          top: 0,
+          background: "white",
+          paddingBottom: 12,
+          borderBottom: "2px solid #ddd",
+          zIndex: 20,
         }}
       >
-        <div>
+        <div style={{ maxWidth: 650, marginBottom: 20 }}>
+
+          {/* NAMA */}
           <label>Nama:</label>
-          <input value={nama} onChange={e => setNama(e.target.value)} />
-        </div>
-
-        <div>
-          <label>Blok:</label>
-          <input value={blok} onChange={e => setBlok(e.target.value)} />
-        </div>
-
-        <div>
-          <label>No Rumah:</label>
           <input
-            type="text"
-            value={nomorRumah}
-            onChange={e => setNomorRumah(e.target.value)}
+            list="namaList"
+            value={nama}
+            onChange={(e) => handleNamaChange(e.target.value)}
+            placeholder="Cari nama warga..."
+            style={{ width: "100%" }}
           />
-        </div>
 
-        <div>
+          <datalist id="namaList">
+            {wargaList.map((w) => (
+              <option key={w.id} value={w.nama} />
+            ))}
+          </datalist>
+
+          {/* BLOK */}
+          <label>Blok:</label>
+          <input value={blok} readOnly style={{ background: "#eee" }} />
+
+          {/* NOMOR RUMAH */}
+          <label>No Rumah:</label>
+          <input value={nomorRumah} readOnly style={{ background: "#eee" }} />
+
+          {/* GANG */}
+          <label>Gang:</label>
+          <input value={gang} readOnly style={{ background: "#eee" }} />
+
+          {/* JUMLAH */}
           <label>Jumlah Iuran:</label>
           <input
             type="number"
             value={jumlah}
-            onChange={e => setJumlah(e.target.value)}
+            onChange={(e) => setJumlah(e.target.value)}
           />
-        </div>
 
-        <div>
+          {/* TANGGAL */}
           <label>Tanggal:</label>
           <input
             type="date"
             value={tanggal}
-            onChange={e => setTanggal(e.target.value)}
+            onChange={(e) => setTanggal(e.target.value)}
           />
+
+          {/* BUTTON SIMPAN */}
+          {isAdmin && (
+            <button onClick={simpanIuran} style={{ marginTop: 10 }}>
+              {editingId ? "Simpan Perubahan" : "Simpan"}
+            </button>
+          )}
+
+          {editingId && (
+            <button onClick={() => setEditingId(null)}>Batal</button>
+          )}
         </div>
       </div>
 
-      {/* BUTTON */}
-      <button onClick={simpanIuran} style={{ marginRight: 10 }}>
-        {editingId ? "Simpan Perubahan" : "Simpan"}
-      </button>
-
-      {editingId && (
-        <button onClick={() => setEditingId(null)}>Batal</button>
-      )}
-
-      <hr />
-
-      {/* FILTER */}
-      <h3>Filter</h3>
-      <input type="month" value={filterMonth} onChange={e => setFilterMonth(e.target.value)} />
-      <input type="date" value={filterFrom} onChange={e => setFilterFrom(e.target.value)} />
-      <input type="date" value={filterTo} onChange={e => setFilterTo(e.target.value)} />
-      <button onClick={() => { setFilterMonth(""); setFilterFrom(""); setFilterTo(""); }}>
-        Reset
-      </button>
-
+      {/* ==============================
+          TOTAL & EXPORT
+      =============================== */}
       <h3>Total: Rp {total.toLocaleString()}</h3>
-      <button onClick={exportExcel}>Excel</button>
-      <button onClick={exportPDF}>PDF</button>
+      <button onClick={exportExcel}>Export Excel</button>
+      <button onClick={exportPDF} style={{ marginLeft: 10 }}>
+        Export PDF
+      </button>
 
-      {/* CHART */}
-      <h3>Grafik Pemasukan</h3>
-      <div style={{ width: "100%", height: 250 }}>
-        <ResponsiveContainer>
-          <BarChart data={chartData}>
-            <XAxis dataKey="month" />
-            <YAxis />
-            <Tooltip />
-            <Bar dataKey="sum" fill="#007bff" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      {/* ==============================
+          TABEL DATA
+      =============================== */}
+      <h3 style={{ marginTop: 20 }}>Daftar Iuran</h3>
 
-      {/* TABLE */}
-      <h3>Daftar Iuran</h3>
-      <table border="1" cellPadding="6" style={{ borderCollapse: "collapse" }}>
+      <table border={1} cellPadding={6} style={{ borderCollapse: "collapse" }}>
         <thead>
           <tr>
             <th>Nama</th>
             <th>Blok</th>
             <th>No Rumah</th>
+            <th>Gang</th>
             <th>Jumlah</th>
             <th>Tanggal</th>
             <th>Aksi</th>
@@ -284,35 +277,32 @@ export default function IuranManager({ role }) {
         </thead>
 
         <tbody>
-          {filtered.map(r => {
-            const canModify =
-              isAdmin && auth.currentUser && r.userId === currentUserId;
+          {dataIuran.map((r) => (
+            <tr key={r.id}>
+              <td>{r.nama}</td>
+              <td>{r.blok}</td>
+              <td>{r.nomorRumah}</td>
+              <td>{r.gang}</td>
+              <td>{r.jumlah.toLocaleString()}</td>
+              <td>{r.tanggal}</td>
 
-            return (
-              <tr key={r.id}>
-                <td>{r.nama}</td>
-                <td>{r.blok}</td>
-                <td>{r.nomorRumah}</td>
-                <td>{r.jumlah.toLocaleString()}</td>
-                <td>{r.tanggal}</td>
-                <td>
-                  {canModify ? (
-                    <>
-                      <button onClick={() => startEdit(r)}>Edit</button>
-                      <button
-                        style={{ color: "red", marginLeft: 5 }}
-                        onClick={() => hapus(r.id)}
-                      >
-                        Hapus
-                      </button>
-                    </>
-                  ) : (
-                    <em>Akses terbatas</em>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
+              <td>
+                {isAdmin ? (
+                  <>
+                    <button onClick={() => startEdit(r)}>Edit</button>
+                    <button
+                      onClick={() => hapus(r.id)}
+                      style={{ color: "red", marginLeft: 6 }}
+                    >
+                      Hapus
+                    </button>
+                  </>
+                ) : (
+                  <em>Akses terbatas</em>
+                )}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
